@@ -348,7 +348,7 @@ The `FICLONE` round-trip test runs only when the test directory is on a filesyst
 - **Partial-file duplicates.** The block-checksum list already shows which blocks two files share. Report "these two 40 GB files are 97 % identical" and clone the shared ranges.
 - **Cross-dataset reclaim.** Block cloning across datasets in the same pool works in the kernel (`zfs_clone_range`) but is blocked by the VFS. Revisit when OpenZFS exposes it.
 - **`FIDEDUPERANGE`**, once OpenZFS implements it. It makes the kernel compare and share the blocks atomically, which is safer than clone-and-rename and needs no temporary file.
-- **Cut the `zdb` start-up cost**: one long-lived `zdb` per dataset fed every object, or a small libzpool helper that opens the pool once and dumps block pointers directly, instead of parsing `zdb` text. On the measured pool this is the dominant cost.
+- **Cut the `zdb` start-up cost**: a single `zdb` call per dataset covering every object, or a small libzpool helper that opens the pool once and dumps block pointers directly, instead of parsing `zdb` text. On the measured pool this is the dominant cost.
 - **FreeBSD support.**
 
 ## License
