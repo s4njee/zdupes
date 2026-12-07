@@ -12,7 +12,7 @@ cryptographic checksum and you pass --trust-checksums.
 Optionally, confirmed duplicates in the same dataset are replaced with block
 clones of one copy (FICLONE), so every path stays but the space is shared.
 
-Requires OpenZFS with `zdb` (run as root). Stdlib only, Python 3.9+.
+Requires OpenZFS with `zdb` (run as root). Stdlib only, Python 3.10+.
 """
 from __future__ import annotations
 

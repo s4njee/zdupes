@@ -5,7 +5,7 @@
 **Find duplicate files on ZFS without reading them, using the checksums ZFS already stores.**
 
 [![CI](https://github.com/s4njee/zdupes/actions/workflows/ci.yml/badge.svg)](https://github.com/s4njee/zdupes/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![OpenZFS](https://img.shields.io/badge/OpenZFS-2.2%2B-2a6db0)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -199,7 +199,7 @@ zdupes is the offline counterpart to ZFS's own deduplication. It finds the dupli
 
 ## Installation
 
-zdupes is a single file with no dependencies beyond Python 3.9+ and the OpenZFS userland (`zdb`).
+zdupes is a single file with no dependencies beyond Python 3.10+ and the OpenZFS userland (`zdb`).
 
 ```bash
 pipx install git+https://github.com/s4njee/zdupes
