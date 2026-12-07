@@ -62,6 +62,24 @@ Indirect blocks:
 
 
 class ParseTests(unittest.TestCase):
+    def test_real_zdb_2_4_4(self):
+        """Verbatim `zdb -ddddd` output from OpenZFS 2.4.4 (1M records, zstd-19, fletcher4)."""
+        objs = zdupes.parse_zdb((HERE / "data" / "zdb-2.4.4-plain-file.txt").read_text())
+        self.assertEqual(set(objs), {386})
+        m = objs[386]
+        self.assertTrue(m.is_plain_file)
+        self.assertEqual(m.path, "/MicroPython-Programming-with-ESP32-and-ESP8266.pdf")
+        self.assertEqual((m.size, m.links), (64386983, 1))
+        self.assertEqual(len(m.blocks), 62)
+        self.assertEqual((m.embedded, m.holes), (0, 0))
+        self.assertTrue(all(b.lsize == 1 << 20 for b in m.blocks))
+        self.assertEqual(m.blocks[0].psize, 0xb4000)
+        self.assertEqual(m.blocks[-1].offset, 0x3d00000)
+        self.assertEqual(m.blocks[0].cksum,
+                         "0001666ee9c2a9ae:f74206a615b36395:991be106aac6a5f8:1ad68a8b4ec861b6")
+        self.assertIsNotNone(m.signature())
+        self.assertEqual(m.physical_bytes, 39157760)
+
     def test_sample(self):
         objs = zdupes.parse_zdb(SAMPLE)
         self.assertEqual(set(objs), {2, 128, 129})

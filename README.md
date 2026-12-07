@@ -18,21 +18,21 @@ Every block ZFS writes carries a 256-bit checksum in its block pointer. ZFS comp
 
 It can also **reclaim the space** by replacing each confirmed duplicate with a [block clone](#reclaiming-space-with-block-cloning) of the first copy. Every path, permission and timestamp stays the same, and the copies share their blocks on disk.
 
-<sub>Example output:</sub>
+<sub>A real run on a 227 GiB ebook dataset (1 MiB records, zstd-19, fletcher4) on an 87 TB RAIDZ2 pool. Paths shortened, 65 groups omitted:</sub>
 
 ```console
-$ sudo zdupes /mnt/raid6/ebooks
-3 x 412.7 MiB  reclaimable 806.9 MiB  [verified]
-  /mnt/raid6/ebooks/archive/Collected Works.pdf
-  /mnt/raid6/ebooks/library/Collected Works.pdf
-  /mnt/raid6/ebooks/unsorted/collected_works (1).pdf
+$ sudo zdupes -j 8 /mnt/raid6/ebooks
+2 x 540.7 MiB  reclaimable 452.5 MiB  [verified]
+  /mnt/raid6/ebooks/Uploads/organic-chemistry.pdf
+  /mnt/raid6/ebooks/textbooks/organic-chemistry.pdf
 
-2 x 88.1 MiB  reclaimable 0 B  [verified, 1 already cloned]
-  /mnt/raid6/ebooks/audio/disc1.flac
-  /mnt/raid6/ebooks/backup/disc1.flac
+2 x 2.3 MiB  reclaimable 2.3 MiB  [verified]
+  /mnt/raid6/ebooks/songbooks/part-4/0400 - Preludes.pdf
+  /mnt/raid6/ebooks/sheet-music/Preludes for Piano.pdf
+...
 
-2 duplicate groups, 806.9 MiB reclaimable (physical, before parity)
-scanned 23959 files; 4120 same-size candidates; zdb read 4120 objects in 38.2s; 3871 rejected by checksums alone; 1.4 GiB read to verify
+67 duplicate groups, 467.4 MiB reclaimable (physical, before parity)
+scanned 23959 files; 3432 same-size candidates; zdb read 3432 objects in 149.5s; 3288 rejected by checksums alone; 1.1 GiB read to verify
 ```
 
 ## Contents
@@ -133,7 +133,7 @@ flowchart LR
 
 1. **Walk and size.** `os.scandir` + `lstat`. Symlinks, `.zfs` snapshot directories, non-ZFS mounts and extra hard links to an inode already seen are skipped. Files with a unique size can't have a duplicate and drop out immediately, as in every dupe finder.
 2. **Fetch block pointers.** Same-size candidates are looked up with `zdb`, read-only, batched per dataset.
-3. **Signature match.** The signature is the ordered list of `(lsize, psize, checksum)` for every L0 block. Files whose signature is unique are dismissed **without reading a single data byte**. In a typical media library this removes the great majority of same-size candidates. Same-size-but-different files are common for fixed-size formats, disk images and padded containers.
+3. **Signature match.** The signature is the ordered list of `(lsize, psize, checksum)` for every L0 block. Files whose signature is unique are dismissed **without reading a single data byte**. On the ebook dataset in the [measurement below](#measured-on-a-real-pool) this dismissed 3,288 of 3,432 same-size candidates (96 %), and every group that survived turned out to be a true duplicate.
 4. **Verify.** The remaining groups are confirmed by opening every member at once and comparing them in 8 MiB chunks in lockstep. Members that diverge split off into their own subgroups. Each copy is read exactly **once**, and a non-match is detected at the first differing chunk.
 5. **Report or clone.**
 
@@ -174,13 +174,27 @@ Take *N* same-size candidate files of total size *S*, of which a fraction *d* is
 | zdupes | `≈ S / 1000 (metadata) + S × d` |
 | zdupes `--trust-checksums` | `≈ S / 1000` |
 
-The big win is the **non-duplicate** side of the ledger: the same-size candidates that turn out to be different, which can be most of a media library. fdupes has to read into each of them to tell them apart. zdupes tells them apart from metadata it was going to read anyway. On the duplicate side, zdupes reads half as much as fdupes's default, and nothing at all when the checksum is cryptographic and you choose to trust it.
+On the **duplicate** side, zdupes reads half as much as fdupes's default, and nothing at all when the checksum is cryptographic and you choose to trust it. On the **non-duplicate** side the outcome depends on the data. If same-size files differ in their first few KB, fdupes's prefix hash rejects them almost as cheaply as zdupes's metadata. If they share long identical headers (video containers from the same encoder, disk and VM images, padded archives, re-tagged audio), fdupes ends up hashing them in full, while zdupes still rejects them from metadata.
+
+### Measured on a real pool
+
+`tank/ebooks`: 227 GiB, 23,959 files, `recordsize=1M`, `compression=zstd-19`, `checksum=fletcher4`, on an 87 TB, 16-disk RAIDZ2 pool running OpenZFS 2.4.4. The fdupes column replays fdupes's algorithm (4 KiB prefix MD5 → full MD5 → byte compare) over the same files and counts the bytes read. It counts the byte compare as a single read of each file, which flatters fdupes slightly.
+
+| | fdupes algorithm | zdupes |
+|---|---|---|
+| Same-size candidates | 3,432 (37.5 GiB) | 3,432 (37.5 GiB) |
+| Rejected without a full read | 3,280 by 4 KiB prefix | 3,288 by block checksums |
+| Data read | **2.40 GiB** (13 MiB prefixes + 1.30 GiB hashing + 1.09 GiB compare) | **1.09 GiB** (compare only) + block-pointer metadata |
+| Duplicate groups found | 67 (142 files) | 67 (142 files) |
+| `zdb` time | — | 150 s (8 parallel, ~23 objects/s) |
+
+zdupes read **55 % less data** and found exactly the same duplicates. This dataset is close to the worst case for zdupes, though. PDFs almost never share their first 4 KiB, so fdupes's prefix hash already does nearly everything the checksum signature does. Walking the block pointers with `zdb` (150 s here) cost more time than the 1.3 GiB of reads it saved, so on these files fdupes is the faster choice. zdupes pays off on large files whose prefixes collide, where fdupes has to hash entire multi-gigabyte files to rule them out, and on datasets with a cryptographic checksum, where `--trust-checksums` drops the verification reads entirely.
 
 ### Where fdupes (and friends) win
 
 - **Anything that isn't ZFS**, and ZFS without root.
 - **Cross-layout duplicates.** A file copied between datasets with different `recordsize` or compression is invisible to a signature match but trivial for a content hash.
-- **Mostly-unique-size trees.** If almost every file has a unique size, all tools skip almost everything, and the `zdb` start-up cost (it opens the pool in userspace) is pure overhead.
+- **Small files with distinctive headers.** Documents, images and source trees rarely share a 4 KiB prefix, so a prefix hash rejects them almost for free. There, `zdb`'s metadata walk (about 23 objects/s on a busy spinning-disk pool) is slower than just reading. See the [measurement](#measured-on-a-real-pool).
 - **Ecosystem.** Interactive deletion, similarity matching for images and audio (czkawka), rich filtering (rmlint), cross-platform builds (fclones).
 
 ### The broader field
@@ -301,13 +315,13 @@ zdupes is built so that a parsing mistake or a race can only cost speed. It can 
 
 - **ZFS on Linux only** for now: discovery uses `/proc/self/mountinfo` and cloning uses the Linux `FICLONE` ioctl. FreeBSD support needs a different mount lookup and `copy_file_range`-based cloning.
 - **`zdb`'s output is not a stable interface.** zdupes parses the human-readable dump. It is written against OpenZFS 2.4's layout, and any line it can't parse makes that file fall back to the content compare rather than produce a wrong match.
-- **`zdb` start-up cost.** Each invocation opens the pool in userspace. Batching keeps this to a small number of calls, but a tree of small, mostly unique-size files gains little.
+- **`zdb` is slow per object.** Each invocation opens the pool in userspace with its own cold cache, then reads every candidate's dnode and indirect blocks from disk. Measured throughput was about 23 objects/s with 8 parallel `zdb` processes on a 16-disk RAIDZ2 of hard drives. zdupes is therefore best for large files, where 23 objects/s is many GB/s of content covered.
 - **Encrypted datasets.** Checksums are over ciphertext, which depends on per-block keys and IVs, so identical files rarely share signatures. They take the content-only path.
 - **Whole-file duplicates only.** Files that share most but not all blocks (an edited video, an appended log) are not reported, even though their block lists say so. See the roadmap.
 
 ## Testing
 
-The tests don't need a ZFS pool. `tests/fake_zdb.py` emulates `zdb -ddddd`'s exact output format for an ordinary directory. It hashes each record with SHA-256 and emits holes and embedded blocks like the real thing, with switches for colliding checksums (to prove verification catches them) and shared DVAs (to exercise already-cloned detection).
+The tests don't need a ZFS pool. `tests/fake_zdb.py` emulates `zdb -ddddd`'s exact output format for an ordinary directory. It hashes each record with SHA-256 and emits holes and embedded blocks like the real thing, with switches for colliding checksums (to prove verification catches them) and shared DVAs (to exercise already-cloned detection). The parser is also checked against a verbatim `zdb -ddddd` dump from OpenZFS 2.4.4 in [`tests/data/`](tests/data/).
 
 ```bash
 python3 -m unittest discover -s tests -v
